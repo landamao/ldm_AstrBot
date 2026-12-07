@@ -595,6 +595,25 @@ class ProviderGoogleGenAI(Provider):
     ) -> LLMResponse:
         """非流式请求 Gemini API"""
         t0 = time.perf_counter()
+        # 全局流式调用：调用方不需要流式时，底层也走流式接口，再把分片聚合成
+        # 完整响应返回（见 Provider.force_stream_on_query_enabled）。
+        # 图片模态不支持流式输出，开启图片生成时仍按非流式请求。
+        if self.force_stream_on_query_enabled() and not self.provider_config.get(
+            "gm_resp_image_modal",
+            False,
+        ):
+            final_response: LLMResponse | None = None
+            async for response in self._query_stream(
+                payloads,
+                tools,
+                request_max_retries=request_max_retries,
+            ):
+                if not response.is_chunk:
+                    final_response = response
+            if final_response is None:
+                raise EmptyModelOutputError("Gemini streaming completion is empty.")
+            return final_response
+
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,

@@ -218,6 +218,8 @@ DEFAULT_CONFIG = {
         "context_max_tokens": 128000,  # 上下文 token 绝对上限，超过即触发压缩
         "fallback_max_context_tokens": 128000,  # 上下文窗口兜底值（模型不在内置元数据时）
         "streaming_response": False,
+        # 全局流式调用：即使上层不需要流式，底层也用 stream=True 请求并聚合成完整响应
+        "force_stream_on_query": False,
         "show_tool_use_status": False,
         "show_tool_call_result": False,
         "buffer_intermediate_messages": False,
@@ -3268,6 +3270,9 @@ CONFIG_METADATA_2 = {
                     "streaming_response": {
                         "type": "bool",
                     },
+                    "force_stream_on_query": {
+                        "type": "bool",
+                    },
                     "show_tool_use_status": {
                         "type": "bool",
                     },
@@ -4158,6 +4163,11 @@ CONFIG_METADATA_3 = {
                     "provider_settings.streaming_response": {
                         "description": "流式输出",
                         "type": "bool",
+                    },
+                    "provider_settings.force_stream_on_query": {
+                        "description": "全局流式调用",
+                        "type": "bool",
+                        "hint": "开启后，即使不需要流式输出，每次模型请求也会在底层用流式（stream=True）发起，再把分片聚合成完整响应返回。适合只在流式下才正常返回、非流式易超时或回空的上游/代理；单个提供商里单独设置的同名开关优先级更高。",
                     },
                     "provider_settings.unsupported_streaming_strategy": {
                         "description": "不支持流式回复的平台",

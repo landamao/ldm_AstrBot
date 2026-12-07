@@ -314,6 +314,23 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Raises:
             TypeError: If the SDK returns an unexpected response type.
         """
+        # 全局流式调用：调用方不需要流式时，底层也走流式接口，再把分片聚合成
+        # 完整响应返回（见 Provider.force_stream_on_query_enabled）。
+        if self.force_stream_on_query_enabled():
+            final_response: LLMResponse | None = None
+            async for response in self._query_stream(
+                payloads,
+                tools,
+                request_max_retries=request_max_retries,
+            ):
+                if not response.is_chunk:
+                    final_response = response
+            if final_response is None:
+                raise EmptyModelOutputError(
+                    "Responses streaming completion is empty.",
+                )
+            return final_response
+
         if tools:
             response_tools = []
             for tool in tools.openai_schema():

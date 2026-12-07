@@ -429,11 +429,11 @@ class ProviderOpenAIOfficial(Provider):
         某些上游/代理只在 stream=True 时返回内容，stream=False 会回空响应。
         开启此开关后，非流式调用会在底层用 stream=True 发请求，再把流聚合成
         完整 ChatCompletion 返回给上层，上层调用方无感知。
+
+        开关既可在单个提供商配置里设置，也可在全局 provider_settings 里统一开启
+        （提供商级同名键优先）。
         """
-        value = self.provider_config.get("force_stream_on_query", False)
-        if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "on"}
-        return bool(value)
+        return self.force_stream_on_query_enabled()
 
     def _apply_provider_specific_extra_body_overrides(
         self, payloads: dict[str, Any], extra_body: dict[str, Any]
@@ -648,12 +648,19 @@ class ProviderOpenAIOfficial(Provider):
         force_stream = self._force_stream_on_query_enabled()
 
         async def _create(stream: bool):
+            # 流式请求带上 include_usage，聚合后才能保住 usage（计费/统计依赖）。
+            stream_options = (
+                {"include_usage": True}
+                if stream and "stream_options" not in payloads
+                else None
+            )
             return await retry_provider_request(
                 f"OpenAI/{self.display_provider_id()}/{payloads.get('model', self.get_model())}",
                 lambda: self.client.chat.completions.create(
                     **payloads,
                     stream=stream,
                     extra_body=extra_body,
+                    **({"stream_options": stream_options} if stream_options else {}),
                 ),
                 max_attempts=request_max_retries,
             )

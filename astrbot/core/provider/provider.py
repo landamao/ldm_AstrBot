@@ -126,6 +126,27 @@ class Provider(AbstractProvider):
         keys = self.provider_config.get("key", [""])
         return keys or [""]
 
+    @staticmethod
+    def _coerce_bool_flag(value: object) -> bool:
+        """把配置里的布尔值（含 "true"/"1" 等字符串写法）归一化成 bool。"""
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    def force_stream_on_query_enabled(self) -> bool:
+        """「底层强制流式后聚合」是否生效。
+
+        某些上游/代理在 stream=False 下会返回空响应、长请求易被中途掐断，
+        只在 stream=True 时正常工作。全局配置打开后，即使调用方不需要流式输出，
+        底层仍用流式接口发起请求，再把分片聚合成完整响应返回，调用方无感知。
+
+        优先级：提供商配置里的同名键（可单独开启/关闭）> 全局 provider_settings。
+        """
+        for source in (self.provider_config, self.provider_settings):
+            if isinstance(source, dict) and "force_stream_on_query" in source:
+                return self._coerce_bool_flag(source["force_stream_on_query"])
+        return False
+
     @abc.abstractmethod
     def set_key(self, key: str) -> None:
         raise NotImplementedError

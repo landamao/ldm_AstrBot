@@ -517,6 +517,21 @@ class ProviderAnthropic(Provider):
         request_max_retries: int | None = None,
     ) -> LLMResponse:
         t0 = time.perf_counter()
+        # 全局流式调用：调用方不需要流式时，底层也走流式接口，再把分片聚合成
+        # 完整响应返回（见 Provider.force_stream_on_query_enabled）。
+        if self.force_stream_on_query_enabled():
+            final_response: LLMResponse | None = None
+            async for response in self._query_stream(
+                payloads,
+                tools,
+                request_max_retries=request_max_retries,
+            ):
+                if not response.is_chunk:
+                    final_response = response
+            if final_response is None:
+                raise EmptyModelOutputError("Anthropic streaming completion is empty.")
+            return final_response
+
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
