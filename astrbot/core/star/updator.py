@@ -28,6 +28,32 @@ from .plugin_install_cache import resolve_archive, store_archive
 PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 PLUGIN_METADATA_REQUIRED_FIELDS = ("name", "desc", "version", "author")
 PLUGIN_METADATA_MAX_BYTES = 1024 * 1024
+PLUGIN_METADATA_TEXT_FIELDS = (
+    "name",
+    "author",
+    "desc",
+    "short_desc",
+    "version",
+    "repo",
+    "display_name",
+    "astrbot_version",
+)
+
+
+def coerce_plugin_metadata_scalars(metadata: dict) -> None:
+    """把 metadata.yaml 中标量字段统一转为字符串（原地修改）。
+
+    PyYAML 会把未加引号的 `version: 1.0` 解析成 float、
+    `version: 2025-01-01` 解析成 date，这类写法在插件中很常见，
+    不应被判为「必须是非空字符串」。
+    """
+    for field in PLUGIN_METADATA_TEXT_FIELDS:
+        value = metadata.get(field)
+        if value is None or isinstance(value, (str, bool, dict, list)):
+            continue
+        metadata[field] = str(value)
+
+
 PLUGIN_REPOSITORY_TIMEOUT_SECONDS = 15
 PLUGIN_GIT_CLONE_TIMEOUT_SECONDS = 180
 
@@ -189,7 +215,9 @@ class PluginUpdator(RepoZipUpdator):
                     try:
                         self.validate_plugin_metadata(metadata, filename)
                     except ValueError as exc:
-                        raise ValueError(f"插件校验失败：{exc!s}") from exc
+                        raise ValueError(
+                            f"插件校验失败：{str(exc).rstrip('。')}。"
+                        ) from exc
                     metadata_entry = filename
                     break
 
@@ -465,6 +493,7 @@ class PluginUpdator(RepoZipUpdator):
         if not isinstance(metadata, dict):
             raise ValueError(f"{metadata_label} 格式错误。")
 
+        coerce_plugin_metadata_scalars(metadata)
         normalized_metadata = dict(metadata)
         if "desc" not in normalized_metadata and "description" in normalized_metadata:
             normalized_metadata["desc"] = normalized_metadata["description"]

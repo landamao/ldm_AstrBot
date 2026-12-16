@@ -523,7 +523,9 @@ class PluginManager:
             try:
                 PluginUpdator.validate_plugin_metadata(metadata, metadata_label)
             except ValueError as exc:
-                raise Exception(f"插件元数据校验失败：{exc!s}") from exc
+                raise Exception(
+                    f"插件元数据校验失败：{str(exc).rstrip('。')}。"
+                ) from exc
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
