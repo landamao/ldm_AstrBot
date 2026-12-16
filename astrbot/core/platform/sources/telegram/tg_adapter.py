@@ -525,11 +525,19 @@ class TelegramPlatformAdapter(Platform):
                     reply_chain = [Comp.Plain(quote_text)]
                     reply_message_str = quote_text
 
+                reply_sender_id = reply_abm.sender.user_id
+                if (
+                    update.message.reply_to_message.from_user
+                    and update.message.reply_to_message.from_user.id == context.bot.id
+                ):
+                    # Telegram 适配器的 self_id 是 bot username，把对机器人自身的引用
+                    # 的 sender_id 对齐为 self_id，保证群聊唤醒检查（Reply.sender_id == self_id）能命中。
+                    reply_sender_id = message.self_id
                 message.message.append(
                     Comp.Reply(
                         id=reply_abm.message_id,
                         chain=reply_chain,
-                        sender_id=reply_abm.sender.user_id,
+                        sender_id=reply_sender_id,
                         sender_nickname=reply_abm.sender.nickname,
                         time=reply_abm.timestamp,
                         message_str=reply_message_str,
@@ -541,15 +549,6 @@ class TelegramPlatformAdapter(Platform):
         if update.message.text:
             # 处理文本消息
             plain_text = update.message.text
-            if (
-                message.type == MessageType.GROUP_MESSAGE
-                and update.message
-                and update.message.reply_to_message
-                and update.message.reply_to_message.from_user
-                and update.message.reply_to_message.from_user.id == context.bot.id
-            ):
-                plain_text2 = f"/@{context.bot.username} " + plain_text
-                plain_text = plain_text2
 
             # 群聊场景命令特殊处理
             if plain_text.startswith("/"):
