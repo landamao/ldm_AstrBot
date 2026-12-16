@@ -157,7 +157,11 @@ class AdminCommands:
         try:
             # 1) 检查更新（Release-only，强制绕过短缓存）
             release = await updator.check_update(
-                None, None, False, force_refresh=True
+                None,
+                None,
+                False,
+                force_refresh=True,
+                mirror_url=normalize_ldm_mirror("ldm_mirror"),
             )
             if release is None:
                 await event.send(

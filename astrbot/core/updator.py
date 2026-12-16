@@ -658,7 +658,7 @@ class AstrBotUpdator(RepoZipUpdator):
             releases = await self.fetch_release_info(
                 self.ASTRBOT_RELEASE_API,
                 force_refresh=force_refresh,
-                mirror_url=normalize_ldm_mirror("ldm_mirror"),
+                mirror_url=mirror_url,
             )
         except Exception as exc:
             logger.warning(f"获取 Release 列表失败: {exc}")
