@@ -196,6 +196,11 @@ class LogQueueHandler(logging.Handler):
         self.log_broker = log_broker
 
     def emit(self, record: logging.LogRecord) -> None:
+        # 同一条 LogRecord 可能因 handler 重复挂载、或日志向父级 logger 传播被
+        # 多个 LogQueueHandler 处理；标记后只入队一次，避免 WebUI 每条日志显示两遍
+        if getattr(record, "_astrbot_broker_published", False):
+            return
+        record._astrbot_broker_published = True
         log_entry = self.format(record)
         # source/plugin_name 由 _RecordEnricherFilter 注入；getattr 兜底防止
         # 未经该过滤器的记录（如子 logger 传播）导致字段缺失
@@ -251,6 +256,9 @@ class _AsyncioConnLostSpamFilter(logging.Filter):
 class LogManager:
     _LOGGER_HANDLER_FLAG = "_astrbot_loguru_handler"
     _ENRICH_FILTER_FLAG = "_astrbot_enrich_filter"
+    # 多线程（插件加载 / 日志代理解析）并发调用 set_queue_handler 时串行化，
+    # 防止两个线程同时通过「尚无 LogQueueHandler」检查而各挂一个 handler
+    _queue_handler_lock = threading.Lock()
 
     _configured = False
     _console_sink_id: int | None = None
@@ -543,21 +551,22 @@ class LogManager:
         for target in targets:
             cls._ensure_logger_enricher_filter(target)
 
-            if any(isinstance(h, LogQueueHandler) for h in target.handlers):
-                continue
+            with cls._queue_handler_lock:
+                if any(isinstance(h, LogQueueHandler) for h in target.handlers):
+                    continue
 
-            handler = LogQueueHandler(log_broker)
-            handler.setLevel(logging.DEBUG)
-            handler.addFilter(_QueueAnsiColorFilter())
-            handler.setFormatter(
-                logging.Formatter(
-                    "%(ansi_prefix)s[%(asctime)s.%(msecs)03d] %(plugin_tag)s [%(short_levelname)s]%(astrbot_version_tag)s "
-                    "[%(source_file)s:%(source_line)d]: %(message)s%(ansi_reset)s",
-                    # WebUI 面板日志：年份几乎无用还占宽，只保留 月-日 时:分:秒
-                    datefmt="%m-%d %H:%M:%S",
-                ),
-            )
-            target.addHandler(handler)
+                handler = LogQueueHandler(log_broker)
+                handler.setLevel(logging.DEBUG)
+                handler.addFilter(_QueueAnsiColorFilter())
+                handler.setFormatter(
+                    logging.Formatter(
+                        "%(ansi_prefix)s[%(asctime)s.%(msecs)03d] %(plugin_tag)s [%(short_levelname)s]%(astrbot_version_tag)s "
+                        "[%(source_file)s:%(source_line)d]: %(message)s%(ansi_reset)s",
+                        # WebUI 面板日志：年份几乎无用还占宽，只保留 月-日 时:分:秒
+                        datefmt="%m-%d %H:%M:%S",
+                    ),
+                )
+                target.addHandler(handler)
 
     @classmethod
     def _remove_sink(cls, sink_id: int | None) -> None:
