@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -30,6 +31,9 @@ _CONSOLE_PAUSE_ENV = "LDMBOT_PAUSE_CONSOLE"
 # 插件日志级别系统 (#9342)
 PLUGIN_LOGGER_PREFIX = "astrbot.plugin."
 PLUGIN_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+# WebUI 日志行里的 SGR 颜色转义，以及行首的 `[MM-DD HH:MM:SS.mmm] ` 时间戳
+_ANSI_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_LOG_PREFIX_TS_RE = re.compile(r"^\[\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\]\s*")
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -167,21 +171,69 @@ class _LoguruInterceptHandler(logging.Handler):
 class LogBroker:
     """日志代理类，用于缓存和分发日志消息。"""
 
+    # 去重指纹只比较「去掉行首毫秒时间戳与 ANSI 颜色后的正文」。
+    # data 里的时间戳取自 LogRecord.created：同一条记录被多个 handler / 事件重投
+    # 连续打印时正文完全一致（毫秒可能相同也可能差 1~2ms），窗口内视为重复。
+    _DEDUP_WINDOW_SECONDS = 0.05
+    _DEDUP_PRUNE_EVERY = 128
+
     def __init__(self) -> None:
         self.log_cache = deque(maxlen=CACHED_SIZE)
         self.subscribers: list[Queue] = []
+        self._dedup_lock = threading.Lock()
+        self._recent_fingerprints: dict[tuple[str, str], float] = {}
+        self._dedup_tick = 0
 
     def register(self) -> Queue:
         q = Queue(maxsize=CACHED_SIZE + 10)
-        self.subscribers.append(q)
+        with self._dedup_lock:
+            self.subscribers.append(q)
         return q
 
     def unregister(self, q: Queue) -> None:
-        self.subscribers.remove(q)
+        with self._dedup_lock:
+            try:
+                self.subscribers.remove(q)
+            except ValueError:
+                pass
+
+    @staticmethod
+    def _fingerprint(log_entry: dict) -> tuple[str, str] | None:
+        data = log_entry.get("data")
+        if not isinstance(data, str) or not data:
+            return None
+        normalized = _ANSI_SGR_RE.sub("", data)
+        normalized = _LOG_PREFIX_TS_RE.sub("", normalized, count=1).strip()
+        if not normalized:
+            return None
+        return str(log_entry.get("level", "")), normalized
 
     def publish(self, log_entry: dict) -> None:
-        self.log_cache.append(log_entry)
-        for q in self.subscribers:
+        now = time.monotonic()
+        with self._dedup_lock:
+            fingerprint = self._fingerprint(log_entry)
+            if fingerprint is not None:
+                self._dedup_tick += 1
+                if self._dedup_tick % self._DEDUP_PRUNE_EVERY == 0:
+                    cutoff = now - self._DEDUP_WINDOW_SECONDS
+                    self._recent_fingerprints = {
+                        key: seen_at
+                        for key, seen_at in self._recent_fingerprints.items()
+                        if seen_at >= cutoff
+                    }
+                # 同一条日志在极短窗口内重复投递（重复 handler、事件被重复派发、
+                # SSE/历史回放与实时流交叠等）只保留第一份，避免 WebUI 与控制台
+                # 每条日志显示两三遍
+                last_seen = self._recent_fingerprints.get(fingerprint)
+                if (
+                    last_seen is not None
+                    and now - last_seen < self._DEDUP_WINDOW_SECONDS
+                ):
+                    return
+                self._recent_fingerprints[fingerprint] = now
+            self.log_cache.append(log_entry)
+            subscribers = list(self.subscribers)
+        for q in subscribers:
             try:
                 q.put_nowait(log_entry)
             except asyncio.QueueFull:
@@ -552,7 +604,14 @@ class LogManager:
             cls._ensure_logger_enricher_filter(target)
 
             with cls._queue_handler_lock:
-                if any(isinstance(h, LogQueueHandler) for h in target.handlers):
+                existing = [
+                    h for h in target.handlers if isinstance(h, LogQueueHandler)
+                ]
+                if existing:
+                    # 自愈：历史上并发挂载或插件热重载可能在同一 logger 上留下
+                    # 多个 LogQueueHandler，只保留第一个，多余的摘掉
+                    for extra in existing[1:]:
+                        target.removeHandler(extra)
                     continue
 
                 handler = LogQueueHandler(log_broker)
