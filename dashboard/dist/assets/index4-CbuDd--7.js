@@ -1,1 +1,0 @@
-import o from"./Tooltip-Bs8j0GW6.js";import"./index-GgkO3wjj.js";import"./ThemeAwareMarkdownCodeBlock.vue_vue_type_script_setup_true_lang-Dg4xODx3.js";import"./shiki-CcKxT-6F.js";import"./clipboard-CB4uewcM.js";o.install=t=>{t.component(o.__name,o)};export{o as default};
